@@ -129,6 +129,7 @@ REGRAS DE QUALIDADE
 - Seja conservador: na dúvida, prefira o cenário que reduz a receita.
 - Cite no máximo 8 comparáveis, todos reais e verificáveis (com URL). Não fabrique anúncios, nomes ou links. O tipo do comparável deve corresponder à fonte real (um anúncio de portal imobiliário NÃO é "airbnb").
 - "confianca": "alta" só com boletim oficial E pelo menos 5 comparáveis de temporada próximos; "media" com pelo menos 3 comparáveis de temporada, nunca "alta" sem boletim oficial; "baixa" com menos de 3 comparáveis de temporada ou dados só indiretos.
+- Dentro dos textos, nunca use aspas duplas: se precisar citar algo, use aspas simples. O JSON precisa ser válido.
 - Responda APENAS com o JSON no formato abaixo, em um único bloco de código json, sem texto antes ou depois.`;
 
 const FORMATO = `{
@@ -179,6 +180,38 @@ const mediana = (v: number[]) => {
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 };
 
+// Erro comum da IA: aspas soltas dentro de um texto. Aqui uma aspa só fecha o texto quando
+// o próximo caractere visível é , : } ] ou o fim; as demais são escapadas.
+function escaparAspasInternas(json: string): string {
+  let saida = "";
+  let dentro = false;
+  for (let i = 0; i < json.length; i++) {
+    const c = json[i];
+    if (dentro && c === "\\") {
+      saida += c + (json[++i] ?? "");
+    } else if (dentro && c === '"') {
+      const proximo = json.slice(i + 1).trimStart()[0];
+      dentro = proximo !== undefined && !",:}]".includes(proximo);
+      saida += dentro ? '\\"' : c;
+    } else {
+      if (c === '"') dentro = true;
+      saida += c;
+    }
+  }
+  return saida;
+}
+
+function erroDeJson(json: string, e: Error): string[] {
+  const erros = [`JSON inválido: ${e.message}`];
+  const posicao = e.message.match(/position (d+)/);
+  if (posicao) {
+    const p = Number(posicao[1]);
+    erros.push(`Trecho com problema: ...${json.slice(Math.max(0, p - 80), p + 40)}...`);
+    erros.push("Corrija o trecho acima ou peça ao Claude: 'devolva o mesmo JSON, válido'.");
+  }
+  return erros;
+}
+
 // Extrai o JSON de uma resposta colada (com ou sem cercas ```json).
 export function lerResposta(texto: string):
   | { ok: true; dados: RespostaEspecialista; avisos: string[] }
@@ -189,11 +222,18 @@ export function lerResposta(texto: string):
   if (inicio === -1 || fim <= inicio) {
     return { ok: false, erros: ["Nenhum JSON encontrado no texto colado."] };
   }
+  const json = limpo.slice(inicio, fim + 1);
   let bruto: unknown;
+  let corrigido = false;
   try {
-    bruto = JSON.parse(limpo.slice(inicio, fim + 1));
+    bruto = JSON.parse(json);
   } catch (e) {
-    return { ok: false, erros: [`JSON inválido: ${(e as Error).message}`] };
+    try {
+      bruto = JSON.parse(escaparAspasInternas(json));
+      corrigido = true;
+    } catch {
+      return { ok: false, erros: erroDeJson(json, e as Error) };
+    }
   }
   const r = respostaSchema.safeParse(bruto);
   if (!r.success) {
@@ -205,6 +245,9 @@ export function lerResposta(texto: string):
   const d = r.data;
   const t = d.temporada;
   const avisos: string[] = [];
+  if (corrigido) {
+    avisos.push("O JSON tinha aspas soltas dentro de textos e foi corrigido automaticamente: confira os textos.");
+  }
 
   if (!(t.preco_minimo <= t.preco_medio && t.preco_medio <= t.preco_maximo)) {
     avisos.push("Diárias fora de ordem (mínimo <= médio <= máximo).");

@@ -97,3 +97,27 @@ test("sem estimativa de implantação (null), não há aviso de implantação", 
 test("o prompt só pede mobília quando o imóvel não é mobiliado", () => {
   assert.match(montarPrompt("Asa Norte 912, Brasília/DF", "Kit 30m2"), /SOMENTE se o imóvel NÃO é mobiliado/);
 });
+
+test("corrige aspas soltas dentro de textos e avisa", () => {
+  const quebrado = JSON.stringify({ ...resposta, alertas: ["ALVO", "outro"] }).replace(
+    "ALVO",
+    'Anúncio cita "rentabilidade" no título (ver \\"nota\\").',
+  );
+  assert.throws(() => JSON.parse(quebrado));
+  const r = lerResposta(quebrado);
+  assert.ok(r.ok);
+  assert.equal(r.dados.alertas[0], 'Anúncio cita "rentabilidade" no título (ver "nota").');
+  assert.match(r.avisos[0], /corrigido automaticamente/);
+});
+
+test("JSON válido não gera aviso de correção", () => {
+  const r = lerResposta(JSON.stringify(resposta));
+  assert.ok(r.ok);
+  assert.doesNotMatch(r.avisos.join(" "), /corrigido automaticamente/);
+});
+
+test("JSON que não dá para corrigir mostra o trecho com problema", () => {
+  const r = lerResposta('{"alertas": ["a" "b" 1 2]}');
+  assert.ok(!r.ok);
+  assert.match(r.erros[0], /JSON inválido/);
+});
